@@ -22,7 +22,7 @@ AVOID_REPEAT_ATTEMPTS = 6  # attempts to avoid repeating last failed pair
 
 pygame.init()
 screen = pygame.display.set_mode((WINDOW_W, WINDOW_H))
-pygame.display.set_caption("Memory Game - Picture Version")
+pygame.display.set_caption("Memory Game")
 clock = pygame.time.Clock()
 font = pygame.font.SysFont(None, 36)
 big_font = pygame.font.SysFont(None, 60)
@@ -311,7 +311,11 @@ def main():
                         revealed[i][j] = True
                         flip_buffer.append((i, j))
                         img_id, _ = grid[i][j]
-                        memory.setdefault(img_id, []).append((i, j))
+                        if img_id not in memory:
+                            memory[img_id] = [(i,j)]
+                        else:
+                            if (i,j) not in memory[img_id]:
+                                memory[img_id].append((i,j))
 
                         # if we have two cards, start resolve timer (non-blocking)
                         if len(flip_buffer) == 2:
@@ -420,6 +424,9 @@ def main():
             if pygame.time.get_ticks() >= resolve_start:
                 (a,b), (c,d) = flip_buffer[0], flip_buffer[1]
                 if grid[a][b][0] == grid[c][d][0]:
+                    img_id = grid[a][b][0]
+                    if img_id in memory:
+                        del memory[img_id]
                     matched[a][b] = "AI"
                     matched[c][d] = "AI"
                     score_ai += 1
@@ -429,8 +436,20 @@ def main():
                 else:
                     revealed[a][b] = False
                     revealed[c][d] = False
-                    # record this as the last failed pair so AI will try to avoid repeating it immediately
                     last_failed_pair = frozenset({(a,b),(c,d)})
+                    # PATCH: hapus memory single-card agar AI tidak terpaku pada kartu yang belum punya pasangan
+                    img1 = grid[a][b][0]
+                    img2 = grid[c][d][0]
+
+                    if img1 in memory:
+                        memory[img1] = [p for p in memory[img1] if p != (a,b)]
+                        if len(memory[img1]) == 0:
+                            del memory[img1]
+
+                    if img2 in memory:
+                        memory[img2] = [p for p in memory[img2] if p != (c,d)]
+                        if len(memory[img2]) == 0:
+                            del memory[img2]
                 # clear and return control
                 flip_buffer = []
                 resolve_start = None
