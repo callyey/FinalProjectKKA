@@ -2,7 +2,6 @@ import os
 import pygame
 import random
 import sys
-import time
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ASSET_DIR = os.path.join(BASE_DIR, "assets")
@@ -10,14 +9,25 @@ ASSET_DIR = os.path.join(BASE_DIR, "assets")
 # CONFIG
 WINDOW_W, WINDOW_H = 1200, 800
 FPS = 30
-BG_COLOR = (30, 30, 30)
-CARD_BACK_COLOR = (200, 200, 200)
-FLIP_COLOR = (255, 255, 150)
-MATCH_COLOR_PLAYER = (120, 255, 120)
-MATCH_COLOR_AI = (120, 180, 255)
-TEXT_COLOR = (255, 255, 255)
-TURN_COLOR_PLAYER = (50, 150, 255)
-TURN_COLOR_AI = (255, 80, 80)
+BG_COLOR = (245, 248, 240)
+PANEL_COLOR = (214, 225, 198)
+PANEL_BORDER = (200, 210, 180)
+CARD_BACK_COLOR = (255, 239, 194)
+FLIP_COLOR = (255, 255, 255)
+MATCH_COLOR_PLAYER = (183, 237, 193)
+MATCH_COLOR_AI = (191, 215, 255)
+TEXT_COLOR = (58, 58, 58)
+TEXT_SECONDARY = (120, 120, 120)
+TURN_COLOR_PLAYER = (93, 164, 255)
+TURN_COLOR_AI = (255, 138, 138)
+
+STATE_MENU = "menu"
+STATE_RULES = "rules"
+STATE_DIFFICULTY = "difficulty"
+STATE_GAME = "game"
+
+game_state = STATE_MENU
+
 DELAY = 0.7  # seconds to show two flipped cards before resolving
 AVOID_REPEAT_ATTEMPTS = 6  # attempts to avoid repeating last failed pair
 
@@ -38,7 +48,12 @@ def draw_text_left(text, x, y, fnt, color=TEXT_COLOR):
     surf = fnt.render(text, True, color)
     screen.blit(surf, (x, y))
 
-# LOAD IMAGES (auto from assets/)
+def draw_panel(x, y, w, h, radius=18):
+    rect = pygame.Rect(x, y, w, h)
+    pygame.draw.rect(screen, PANEL_COLOR, rect, border_radius=radius)
+    pygame.draw.rect(screen, PANEL_BORDER, rect, 2, border_radius=radius)
+
+# LOAD IMAGES
 def load_all_images():
     imgs = []
     valid_ext = (".png", ".jpg", ".jpeg", ".bmp", ".gif")
@@ -56,12 +71,11 @@ def load_all_images():
                 print(f"Warning: gagal load {f}: {e}")
     return imgs
 
-# CREATE GRID (store (id, surface) pairs)
+# CREATE GRID
 def create_grid(n, images):
     needed = (n * n) // 2
 
     imgs = images[:]  # copy
-    # if not enough images, create colored placeholders
     if len(imgs) < needed:
         print("Warning: jumlah gambar kurang; membuat placeholder.")
         for k in range(needed - len(imgs)):
@@ -70,7 +84,6 @@ def create_grid(n, images):
             imgs.append(s)
 
     imgs = imgs[:needed]
-    # make pairs with ids
     cards = []
     for idx, surf in enumerate(imgs):
         cards.append((idx, surf))
@@ -82,10 +95,10 @@ def create_grid(n, images):
     matched  = [[None]*n for _ in range(n)]
     return grid, revealed, matched
 
-# LAYOUT / AUTO-FIT (safe top margin)
+# LAYOUT / AUTO-FIT
 def compute_layout(n, window_w=WINDOW_W, window_h=WINDOW_H):
     margin_x = 40
-    header_h = 140   # area reserved for header/text
+    header_h = 140
     bottom_h = 40
     gap = max(6, int(min(window_w, window_h) * 0.01))
 
@@ -101,15 +114,11 @@ def compute_layout(n, window_w=WINDOW_W, window_h=WINDOW_H):
     grid_h = n * card + (n - 1) * gap
 
     start_x = (window_w - grid_w) // 2
-
-    # center in available area, but ensure not overlapping header
     start_y_centered = header_h + (max_h - grid_h) // 2
 
-    # small upward shift to bring grid closer to header (but we clamp later)
     y_offset = -30
     start_y = start_y_centered + y_offset
 
-    # clamp so top of grid not above minimal top and bottom fits
     min_top = 80
     if start_y < min_top:
         start_y = min_top
@@ -130,7 +139,6 @@ def draw_grid(grid, revealed, matched, card, gap, start_x, start_y):
             y = start_y + i * (card + gap)
             rect = pygame.Rect(x, y, card, card)
 
-            # choose color based on state
             if matched[i][j] == "player":
                 color = MATCH_COLOR_PLAYER
             elif matched[i][j] == "AI":
@@ -142,7 +150,6 @@ def draw_grid(grid, revealed, matched, card, gap, start_x, start_y):
 
             pygame.draw.rect(screen, color, rect)
 
-            # draw image if revealed or matched
             if revealed[i][j] or matched[i][j] is not None:
                 img_id, surf = grid[i][j]
                 img_w = max(1, card - inner_pad*2)
@@ -155,7 +162,7 @@ def draw_grid(grid, revealed, matched, card, gap, start_x, start_y):
 
             pygame.draw.rect(screen, (0,0,0), rect, 2)
 
-# AI helpers (robust)
+# AI helpers
 def pick_memory_pair(memory, matched):
     for img_id, positions in memory.items():
         p2 = [p for p in positions if matched[p[0]][p[1]] is None]
@@ -167,13 +174,11 @@ def pick_random_two_unseen(grid, revealed, matched, avoid_pair=None):
     n = len(grid)
     options = [(i,j) for i in range(n) for j in range(n) if matched[i][j] is None and not revealed[i][j]]
     if len(options) >= 2:
-        # try multiple times to avoid repeating same failed pair
         for _ in range(AVOID_REPEAT_ATTEMPTS):
             s1, s2 = random.sample(options, 2)
             pair = frozenset({s1, s2})
             if avoid_pair is None or pair != avoid_pair:
                 return [s1, s2]
-        # fallback if couldn't avoid
         return random.sample(options, 2)
     elif len(options) == 1:
         remaining = [(i,j) for i in range(n) for j in range(n) if matched[i][j] is None and (i,j) != options[0]]
@@ -199,27 +204,187 @@ def ai_use_memory(level):
         return True
 
 # MENU
-def menu():
-    difficulty = 4
+def main_menu():
+    btn_w, btn_h = 260, 56
+    cx = WINDOW_W // 2
+
+    start = pygame.Rect(cx - btn_w//2, 360, btn_w, btn_h)
+    rules = pygame.Rect(cx - btn_w//2, 430, btn_w, btn_h)
+    exitb = pygame.Rect(cx - btn_w//2, 500, btn_w, btn_h)
+
     while True:
+        mouse = pygame.mouse.get_pos()
         screen.fill(BG_COLOR)
-        draw_text_center("Memory Game", 100, big_font)
-        draw_text_center("Click 1 for 4x4 grid, 2 for 6x6 grid, and 3 for 8x8 grid", 200, font)
-        draw_text_center("Press ENTER to Start", 250, font)
-        draw_text_center(f"Selected: {difficulty} x {difficulty}", 330, font)
+
+        draw_panel(cx - 360, 120, 720, 560, 24)
+
+        draw_text_center("Memory Game", 200, big_font)
+        
+        def btn(rect, text, danger=False):
+            color = (120, 170, 150) if danger else (155, 195, 180)
+            pygame.draw.rect(screen, color, rect, border_radius=14)
+            t = font.render(text, True, (255,255,255))
+            screen.blit(t, t.get_rect(center=rect.center))
+
+        btn(start, "Start")
+        btn(rules, "Rules")
+        btn(exitb, "Exit", True)
+
         pygame.display.flip()
+
         for e in pygame.event.get():
             if e.type == pygame.QUIT:
-                pygame.quit(); sys.exit()
-            if e.type == pygame.KEYDOWN:
-                if e.key == pygame.K_1:
-                    difficulty = 4
-                if e.key == pygame.K_2:
-                    difficulty = 6
-                if e.key == pygame.K_3:
-                    difficulty = 8
-                if e.key == pygame.K_RETURN:
-                    return difficulty
+                return "exit"
+            if e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
+                if start.collidepoint(e.pos): return "start"
+                if rules.collidepoint(e.pos): return "rules"
+                if exitb.collidepoint(e.pos): return "exit"
+
+        clock.tick(FPS)
+
+def rules_screen():
+    back = pygame.Rect(40, 40, 140, 48)
+    lines = [
+        "HOW TO PLAY",
+        "- Flip 2 cards each turn",
+        "- Matching pair gives 1 point",
+        "- Beat AI to level up!",
+        "- If AI wins, game over",
+    ]
+
+    while True:
+        screen.fill(BG_COLOR)
+        draw_panel(120, 120, 960, 560, 24)
+
+        pygame.draw.rect(screen, (128, 189, 240), back, border_radius=14)
+        pygame.draw.rect(screen, (255,255,255), back, 2, border_radius=14)
+        draw_text_left("Back", back.x+40, back.y+10, font, (255,255,255))
+
+        y = 170
+        for i,t in enumerate(lines):
+            f = big_font if i == 0 else font
+            draw_text_left(t, 160, y, f)
+            y += 48 if i == 0 else 32
+
+        pygame.display.flip()
+
+        for e in pygame.event.get():
+            if e.type == pygame.QUIT:
+                return "exit"
+            if e.type == pygame.MOUSEBUTTONDOWN and back.collidepoint(e.pos):
+                return "back"
+
+        clock.tick(FPS)
+
+def difficulty_screen():
+    cx = WINDOW_W // 2
+    selected = 4
+
+    opt_w, opt_h = 180, 56
+    gap = 24
+
+    opt4 = pygame.Rect(cx - opt_w*1.5 - gap, 360, opt_w, opt_h)
+    opt6 = pygame.Rect(cx - opt_w*0.5, 360, opt_w, opt_h)
+    opt8 = pygame.Rect(cx + opt_w*0.5 + gap, 360, opt_w, opt_h)
+
+    back = pygame.Rect(cx - 260, 460, 120, 56)
+    confirm = pygame.Rect(cx + 20, 460, 240, 56)
+
+    BTN_IDLE = (185, 205, 175)
+    BTN_HOVER = (155, 195, 180)
+    BTN_ACTIVE = (120, 170, 150)
+
+    while True:
+        mouse = pygame.mouse.get_pos()
+        screen.fill(BG_COLOR)
+        draw_panel(cx - 360, 120, 720, 560, 24)
+
+        draw_text_center("Select Difficulty", 260, big_font)
+
+        for r, label, v in [(opt4,"4 x 4",4),(opt6,"6 x 6",6),(opt8,"8 x 8",8)]:
+            hovered = r.collidepoint(mouse)
+
+            if selected == v:
+                col = BTN_ACTIVE
+            elif hovered:
+                col = BTN_HOVER
+            else:
+                col = BTN_IDLE
+
+            pygame.draw.rect(screen, col, r, border_radius=12)
+            pygame.draw.rect(screen, (255,255,255), r, 2, border_radius=12)
+
+            text_color = (255,255,255) if selected == v else TEXT_COLOR
+            txt = font.render(label, True, text_color)
+            screen.blit(txt, txt.get_rect(center=r.center))
+
+        pygame.draw.rect(screen, (128, 189, 240), back, border_radius=14)
+        pygame.draw.rect(screen, (255,255,255), back, 2, border_radius=14)
+        txt = font.render("Back", True, (255,255,255))
+        screen.blit(txt, txt.get_rect(center=back.center))
+
+        pygame.draw.rect(screen, (240, 128, 128), confirm, border_radius=14)
+        pygame.draw.rect(screen, (255,255,255), confirm, 2, border_radius=14)
+        txt = font.render("Confirm & Start", True, (255,255,255))
+        screen.blit(txt, txt.get_rect(center=confirm.center))
+
+        pygame.display.flip()
+
+        for e in pygame.event.get():
+            if e.type == pygame.QUIT:
+                return None
+
+            if e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
+                if back.collidepoint(e.pos):
+                    return "back"
+                elif opt4.collidepoint(e.pos):
+                    selected = 4
+                elif opt6.collidepoint(e.pos):
+                    selected = 6
+                elif opt8.collidepoint(e.pos):
+                    selected = 8
+                elif confirm.collidepoint(e.pos):
+                    return selected
+
+        clock.tick(FPS)
+
+def game_over_screen():
+    btn_w, btn_h = 260, 56
+    cx = WINDOW_W // 2
+
+    back_menu = pygame.Rect(cx - btn_w//2, 420, btn_w, btn_h)
+    exitb = pygame.Rect(cx - btn_w//2, 500, btn_w, btn_h)
+
+    while True:
+        mouse = pygame.mouse.get_pos()
+        screen.fill(BG_COLOR)
+
+        draw_panel(cx - 360, 200, 720, 360, 24)
+
+        draw_text_center("GAME OVER", 260, big_font, TURN_COLOR_AI)
+        draw_text_center("AI Wins!", 310, font, TEXT_SECONDARY)
+
+        def btn(rect, text, danger=False):
+            color = TURN_COLOR_AI if danger else TURN_COLOR_PLAYER
+            pygame.draw.rect(screen, color, rect, border_radius=14)
+            pygame.draw.rect(screen, (255,255,255), rect, 2, border_radius=14)
+            t = font.render(text, True, (255,255,255))
+            screen.blit(t, t.get_rect(center=rect.center))
+
+        btn(back_menu, "Back to Menu")
+        btn(exitb, "Exit", True)
+
+        pygame.display.flip()
+
+        for e in pygame.event.get():
+            if e.type == pygame.QUIT:
+                return "exit"
+            if e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
+                if back_menu.collidepoint(e.pos):
+                    return "menu"
+                if exitb.collidepoint(e.pos):
+                    return "exit"
+
         clock.tick(FPS)
 
 # MAIN GAME
@@ -230,25 +395,50 @@ def main():
         pygame.quit()
         sys.exit()
 
-    n = menu()
-    ai_level = 1        # level awal
+    while True:
+        action = main_menu()
+        if action == "exit":
+            pygame.quit(); sys.exit()
+
+        if action == "rules":
+            r = rules_screen()
+            if r == "exit":
+                pygame.quit(); sys.exit()
+            # setelah rules, balik lagi ke menu
+            continue
+
+        # action == "start"
+        result = difficulty_screen()
+
+        if result == "back":
+            # balik lagi ke menu
+            continue
+        elif result is None:
+            pygame.quit(); sys.exit()
+        else:
+            n = result
+            break  # keluar dari loop menu, lanjut game
+
+
+    ai_level = 1 # level awal
     MAX_AI_LEVEL = 3
 
     grid, revealed, matched = create_grid(n, images)
     card, gap, start_x, start_y, grid_w, grid_h = compute_layout(n)
 
-    memory = {}   # map img_id, list of positions seen
-    flip_buffer = []    # list of positions currently flipped (player or AI)
-    resolve_start = None  # when we started waiting to resolve a pair (ms)
+    memory = {}
+    flip_buffer = []
+    resolve_start = None
     resolve_duration_ms = int(DELAY * 1000)
 
     player_turn = True
     score_player = 0
     score_ai = 0
+    player_moves = 0
 
-    ai_think_timer = None  # for non-blocking AI delay
-    ai_steps = []  # positions AI will flip in sequence when it's AI's turn
-    last_failed_pair = None  # frozenset of two positions AI failed last time (avoid repeating immediately)
+    ai_think_timer = None
+    ai_steps = []
+    last_failed_pair = None
 
     running = True
     while running:
@@ -264,19 +454,20 @@ def main():
 
                 result_text = "ROUND CLEARED!"
                 level_text = f"Level {ai_level}"
+                player_moves = 0
 
             elif score_player == score_ai:
                 result_text = "IT'S A TIE!"
                 level_text = f"Level stay in level {ai_level}"
+                player_moves = 0
 
             else:
-                screen.fill(BG_COLOR)
-                draw_text_center("GAME OVER", WINDOW_H//2 - 40, big_font)
-                draw_text_center("AI Win!", WINDOW_H//2 + 20, font)
-                pygame.display.flip()
-                pygame.time.delay(4000)
-                pygame.quit()
-                sys.exit()
+                action = game_over_screen()
+                if action == "menu":
+                    return
+                else:
+                    pygame.quit()
+                    sys.exit()
             
             grid, revealed, matched = create_grid(n, images)
             memory.clear()
@@ -299,7 +490,6 @@ def main():
             if e.type == pygame.QUIT:
                 pygame.quit(); sys.exit()
 
-            # only accept player clicks when it's player's turn and not currently resolving
             if player_turn and resolve_start is None:
                 if e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
                     mx, my = e.pos
@@ -314,11 +504,9 @@ def main():
                     if not (ox <= mx <= ox + card and oy <= my <= oy + card):
                         continue
                     i = int(i); j = int(j)
-                    # prevent clicking same card twice in same turn
                     if (i, j) in flip_buffer:
                         continue
                     if matched[i][j] is None and not revealed[i][j]:
-                        # flip this card
                         revealed[i][j] = True
                         flip_buffer.append((i, j))
                         img_id, _ = grid[i][j]
@@ -328,7 +516,6 @@ def main():
                             if (i,j) not in memory[img_id]:
                                 memory[img_id].append((i,j))
 
-                        # if we have two cards, start resolve timer (non-blocking)
                         if len(flip_buffer) == 2:
                             resolve_start = now_ms
 
@@ -345,25 +532,27 @@ def main():
         draw_grid(grid, revealed, matched, card, gap, start_x, start_y)
         info_x = start_x + grid_w + 30
         info_y = start_y
-        level_name = "Easy" if ai_level==1 else "Medium" if ai_level==2 else "Hard"
 
-        draw_text_left(f"Level      : {level_name}", info_x, info_y + 60, font)
-        draw_text_left(f"AI Score   : {score_ai}", info_x, info_y + 100, font)
-        draw_text_left(f"Player Score : {score_player}", info_x, info_y + 140, font)
+        level_name = "Easy" if ai_level==1 else "Medium" if ai_level==2 else "Hard"
+        level_color = (34, 195, 34) if ai_level == 1 else (51, 112, 204) if ai_level == 2 else (230, 66, 25)
+
+        draw_text_left(f"Level      : {level_name}", info_x, info_y + 60, font, level_color)
+        draw_text_left(f"Player Score : {score_player}", info_x, info_y + 100, font)
+        draw_text_left(f"AI Score   : {score_ai}", info_x, info_y + 140, font)
+        draw_text_left(f"Player Moves : {player_moves}", info_x, info_y + 180, font)
 
         pygame.display.flip()
 
-        # RESOLVE PLAYER FLIP if timer expired
+        # RESOLVE PLAYER
         if resolve_start is not None and player_turn:
             if pygame.time.get_ticks() - resolve_start >= resolve_duration_ms:
-                # process the two flipped cards (player's picks)
+                player_moves += 1
                 if len(flip_buffer) >= 2:
                     (a,b), (c,d) = flip_buffer[0], flip_buffer[1]
                     if grid[a][b][0] == grid[c][d][0]:
                         matched[a][b] = "player"
                         matched[c][d] = "player"
                         score_player += 1
-                        # clear last_failed_pair if it involved these (since they're matched now)
                         if last_failed_pair and frozenset({(a,b),(c,d)}) == last_failed_pair:
                             last_failed_pair = None
                     else:
@@ -371,19 +560,15 @@ def main():
                         revealed[c][d] = False
                 flip_buffer = []
                 resolve_start = None
-                # after resolving, turn passes to AI
                 player_turn = False
-                # prepare AI thinking sequence (non-blocking)
-                ai_think_timer = pygame.time.get_ticks() + 400  # AI waits 400ms before starting
+                ai_think_timer = pygame.time.get_ticks() + 400
                 ai_steps = []
 
-        # AI TURN (non-blocking)
+        # AI TURN
         if not player_turn:
-            # waiting before AI starts
             if ai_think_timer is not None and pygame.time.get_ticks() < ai_think_timer:
                 pass
             else:
-                # plan steps if none
                 if not ai_steps:
                     use_memory = ai_use_memory(ai_level)
 
@@ -393,13 +578,11 @@ def main():
                         p1, p2 = (None, None)
 
                     if p1 and p2:
-                        # ensure we don't choose an already matched pair
                         if matched[p1[0]][p1[1]] is None and matched[p2[0]][p2[1]] is None:
                             ai_steps = [p1, p2]
                         else:
                             ai_steps = []
                     else:
-                        # pick random two unseen but avoid immediate repetition of AI's last failed pair
                         s1, s2 = pick_random_two_unseen(grid, revealed, matched, avoid_pair=last_failed_pair)
                         if s1 is None:
                             player_turn = True
@@ -410,7 +593,6 @@ def main():
                     if ai_steps:
                         ai_think_timer = pygame.time.get_ticks() + 100
 
-                # execute planned ai steps
                 elif ai_steps:
                     if pygame.time.get_ticks() >= ai_think_timer:
                         pos = ai_steps.pop(0)
@@ -420,14 +602,12 @@ def main():
                             player_turn = True
                         else:
                             i,j = pos
-                            # if already matched/revealed try to pick alternate
                             if matched[i][j] is None and not revealed[i][j]:
                                 revealed[i][j] = True
                                 img_id, _ = grid[i][j]
                                 memory.setdefault(img_id, []).append((i,j))
                                 flip_buffer.append((i,j))
                             else:
-                                # try to find an alternative unmatched & unrevealed
                                 remaining = [(ii,jj) for ii in range(n) for jj in range(n)
                                              if matched[ii][jj] is None and not revealed[ii][jj] and (ii,jj) not in flip_buffer]
                                 if remaining:
@@ -438,17 +618,15 @@ def main():
                                     memory.setdefault(img_id, []).append((ii,jj))
                                     flip_buffer.append((ii,jj))
                                 else:
-                                    # nothing to flip; end AI turn
                                     ai_steps = []
                                     ai_think_timer = None
                                     player_turn = True
                                     flip_buffer = []
-                            # schedule next action or resolve
                             ai_think_timer = pygame.time.get_ticks() + int(DELAY*1000)
                             if not ai_steps:
                                 resolve_start = ai_think_timer
 
-        # RESOLVE AI picks if scheduled
+        # RESOLVE AI
         if resolve_start is not None and not player_turn and len(flip_buffer) >= 2:
             if pygame.time.get_ticks() >= resolve_start:
                 (a,b), (c,d) = flip_buffer[0], flip_buffer[1]
@@ -460,14 +638,12 @@ def main():
                     matched[c][d] = "AI"
                     score_ai += 1
 
-                    # clear last_failed_pair if it involved these (they're matched now)
                     if last_failed_pair and frozenset({(a,b),(c,d)}) == last_failed_pair:
                         last_failed_pair = None
                 else:
                     revealed[a][b] = False
                     revealed[c][d] = False
                     last_failed_pair = frozenset({(a,b),(c,d)})
-                    # PATCH: hapus memory single-card agar AI tidak terpaku pada kartu yang belum punya pasangan
                     img1 = grid[a][b][0]
                     img2 = grid[c][d][0]
 
@@ -480,7 +656,6 @@ def main():
                         memory[img2] = [p for p in memory[img2] if p != (c,d)]
                         if len(memory[img2]) == 0:
                             del memory[img2]
-                # clear and return control
                 flip_buffer = []
                 resolve_start = None
                 player_turn = True
